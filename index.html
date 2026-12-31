@@ -186,13 +186,18 @@
           id: 'w_1',
           title: '星降る街のアルカディア',
           memo: '現代ファンタジー。星のかけら「アストラ」を巡る学園の物語。',
-          color: '#4F46E5'
+          color: '#4F46E5',
+          timeline: [
+            { id: 'ev_1', date: '4月', title: '時計塔の屋上での出会い', memo: '雫とノアが星図を共有する', charIds: ['c_1', 'c_4'] },
+            { id: 'ev_2', date: '6月12日', title: '星降る夜の約束', memo: '学園祭の前に烈と雫が街を守る決意を固める', charIds: ['c_1', 'c_2'] }
+          ]
         },
         {
           id: 'w_2',
           title: '霧と歯車のクロニクル',
           memo: 'スチームパンクミステリー。蒸気都市で起こる怪事件を追う探偵たち。',
-          color: '#0D9488'
+          color: '#0D9488',
+          timeline: []
         }
       ],
       characters: [
@@ -437,7 +442,6 @@
         title = ''
       } = options;
       const main = char.mainColor || '#3B82F6';
-      const sub = char.subColor || '#EFF6FF';
       const softBg = lightenHexColor(main, 90);
       const initial = (char.name || '?').trim().charAt(0);
       const titleAttr = title ? ` title="${escapeHtml(title)}"` : '';
@@ -473,6 +477,24 @@
         x: clamp(raw.x, 0, 100, 50),
         y: clamp(raw.y, 0, 100, 20),
         scale: clamp(raw.scale, 1, 3, 1.2)
+      };
+    }
+
+    function normalizeWork(w) {
+      return {
+        id: w.id || generateId('w'),
+        title: w.title || '',
+        memo: w.memo || '',
+        color: w.color || '#4F46E5',
+        timeline: Array.isArray(w.timeline)
+          ? w.timeline.map(ev => ({
+              id: ev.id || generateId('ev'),
+              date: ev.date || '',
+              title: ev.title || '',
+              memo: ev.memo || '',
+              charIds: Array.isArray(ev.charIds) ? ev.charIds : []
+            }))
+          : []
       };
     }
 
@@ -542,7 +564,7 @@
           throw new Error(json.message || 'GASエラー');
         }
         state = {
-          works: Array.isArray(json.works) ? json.works : [],
+          works: Array.isArray(json.works) ? json.works.map(normalizeWork) : [],
           characters: Array.isArray(json.characters) ? json.characters.map(normalizeCharacter) : [],
           relations: Array.isArray(json.relations) ? json.relations : []
         };
@@ -675,12 +697,13 @@
         if (saved) {
           const parsed = JSON.parse(saved);
           state = {
-            works: Array.isArray(parsed.works) ? parsed.works : [],
+            works: Array.isArray(parsed.works) ? parsed.works.map(normalizeWork) : [],
             characters: Array.isArray(parsed.characters) ? parsed.characters.map(normalizeCharacter) : [],
             relations: Array.isArray(parsed.relations) ? parsed.relations : []
           };
         } else {
           state = JSON.parse(JSON.stringify(DEFAULT_DATA));
+          state.works = state.works.map(normalizeWork);
           saveData();
         }
       } catch (e) {
@@ -951,10 +974,8 @@
       const initial = (char.name || '?').trim().charAt(0);
       const works = (char.workIds || []).map(id => getWorkById(id)).filter(Boolean);
 
-      // 誕生日・星座の表示文字列（空欄なら星座自動計算もフォールバックで参照しないように保存値優先）
       const displayZodiac = char.zodiac || '';
 
-      // 学校生活セクションの生成（空欄でも表示）
       const schoolItems = [
         { label: '学校', value: char.school },
         { label: '学年・クラス', value: char.gradeClass },
@@ -979,7 +1000,6 @@
         </div>
       `;
 
-      // 家族構成セクションの生成（空欄でも表示・フォントを他と統一）
       const familySectionHtml = `
         <div class="mt-4 pt-3.5 border-t border-slate-100">
           <h3 class="text-[11px] font-bold text-slate-700 flex items-center gap-1.5 mb-2">
@@ -990,7 +1010,6 @@
         </div>
       `;
 
-      // 趣味・特技・好きなもの・苦手なものセクション（空欄でも表示）
       const preferenceItems = [
         { label: '趣味', value: char.hobby },
         { label: '特技', value: char.specialSkill },
@@ -1152,7 +1171,7 @@
       `;
     }
 
-    // --- 3. 作品管理ビュー ---
+    // --- 3. 作品管理ビュー（キャラ後付け・出来事の時系列タイムライン対応） ---
     function renderWorksView() {
       if (state.works.length === 0) {
         return `
@@ -1167,36 +1186,257 @@
       }
 
       const items = state.works.map(w => {
-        const count = state.characters.filter(c => (c.workIds || []).includes(w.id)).length;
+        const workChars = state.characters.filter(c => (c.workIds || []).includes(w.id));
+        const timeline = Array.isArray(w.timeline) ? w.timeline : [];
+        const color = w.color || '#4F46E5';
+
+        const charBadgesHtml = workChars.length > 0
+          ? `<div class="flex flex-wrap gap-1.5 mt-2">
+              ${workChars.map(c => `
+                <button type="button" onclick="openCharDetail('${c.id}')" class="inline-flex items-center gap-1 pr-2 pl-1 py-0.5 rounded-full bg-slate-50 border border-slate-200 hover:bg-slate-100 active:scale-95 transition-transform">
+                  ${renderRoundCharIcon(c, { sizeClass: 'w-5 h-5', textClass: 'text-[9px]', borderWidth: 1.5 })}
+                  <span class="text-[11px] font-bold text-slate-700">${escapeHtml(c.name)}</span>
+                </button>
+              `).join('')}
+            </div>`
+          : `<p class="text-[11px] text-slate-400 mt-1.5">まだキャラクターが登録されていません</p>`;
+
+        const timelineHtml = timeline.length > 0
+          ? `<div class="relative pl-4 mt-2.5 space-y-2.5">
+              <div class="absolute left-[5px] top-1.5 bottom-1.5 w-[2px] rounded-full" style="background-color:${color}35"></div>
+              ${timeline.map(ev => {
+                const evChars = (ev.charIds || []).map(id => getCharById(id)).filter(Boolean);
+                return `
+                  <div class="relative bg-slate-50/90 rounded-xl p-2.5 border border-slate-100">
+                    <span class="absolute -left-[15px] top-3 w-2.5 h-2.5 rounded-full border-2 border-white shadow-xs" style="background-color:${color}"></span>
+                    <div class="flex items-start justify-between gap-2">
+                      <div class="min-w-0 flex-1">
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                          ${ev.date ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded-md text-white" style="background-color:${color}">${escapeHtml(ev.date)}</span>` : ''}
+                          <h4 class="text-xs font-bold text-slate-800 break-words">${escapeHtml(ev.title)}</h4>
+                        </div>
+                        ${ev.memo ? `<p class="text-[11px] text-slate-600 mt-1 leading-relaxed whitespace-pre-wrap">${escapeHtml(ev.memo)}</p>` : ''}
+                        ${evChars.length > 0 ? `
+                          <div class="flex flex-wrap gap-1 mt-1.5">
+                            ${evChars.map(c => `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-white border border-slate-200 text-slate-600">${escapeHtml(c.name)}</span>`).join('')}
+                          </div>
+                        ` : ''}
+                      </div>
+                      <div class="flex items-center gap-0.5 shrink-0">
+                        <button type="button" onclick="openTimelineEventForm('${w.id}', '${ev.id}')" class="p-1 text-slate-400 hover:text-indigo-600 rounded" title="出来事を編集"><i data-lucide="edit-3" class="w-3.5 h-3.5"></i></button>
+                        <button type="button" onclick="confirmDeleteTimelineEvent('${w.id}', '${ev.id}')" class="p-1 text-slate-400 hover:text-rose-600 rounded" title="出来事を削除"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+                      </div>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>`
+          : `<p class="text-[11px] text-slate-400 mt-1.5">まだ出来事が登録されていません</p>`;
+
         return `
-          <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-xs flex gap-3.5 items-start">
-            <div class="w-2 self-stretch rounded-full shrink-0" style="background-color: ${w.color || '#4F46E5'}"></div>
+          <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-xs flex gap-3 items-start">
+            <div class="w-1.5 self-stretch rounded-full shrink-0" style="background-color: ${color}"></div>
             <div class="flex-1 min-w-0">
+              <!-- 作品ヘッダー -->
               <div class="flex items-start justify-between gap-2">
                 <h3 class="text-base font-bold text-slate-900 leading-snug">${escapeHtml(w.title)}</h3>
                 <div class="flex items-center gap-1 shrink-0">
-                  <button onclick="openWorkForm('${w.id}')" class="p-1.5 text-slate-400 hover:text-indigo-600 rounded-lg hover:bg-slate-50"><i data-lucide="edit-3" class="w-4 h-4"></i></button>
-                  <button onclick="confirmDeleteWork('${w.id}')" class="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+                  <button onclick="openWorkForm('${w.id}')" class="p-1.5 text-slate-400 hover:text-indigo-600 rounded-lg hover:bg-slate-50" title="作品を編集"><i data-lucide="edit-3" class="w-4 h-4"></i></button>
+                  <button onclick="confirmDeleteWork('${w.id}')" class="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50" title="作品を削除"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
                 </div>
               </div>
-              <p class="text-xs text-slate-600 mt-1.5 leading-relaxed">${escapeHtml(w.memo || '世界観メモ未設定')}</p>
-              <div class="mt-3 flex items-center justify-between">
-                <span class="text-[11px] font-medium text-slate-500 bg-slate-100 px-2 py-0.5 rounded-md">所属キャラ: ${count}人</span>
-                <button onclick="filterByWorkAndGo('${w.id}')" class="text-xs font-bold flex items-center gap-0.5" style="color: ${w.color || '#4F46E5'}">
-                  キャラを見る <i data-lucide="arrow-right" class="w-3.5 h-3.5"></i>
-                </button>
+              <p class="text-xs text-slate-600 mt-1 leading-relaxed">${escapeHtml(w.memo || '世界観メモ未設定')}</p>
+
+              <!-- 所属キャラクターセクション（後付け追加・解除可能） -->
+              <div class="mt-3 pt-3 border-t border-slate-100">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-[11px] font-bold text-slate-700 flex items-center gap-1">
+                    <i data-lucide="users" class="w-3.5 h-3.5" style="color:${color}"></i>
+                    所属キャラ (${workChars.length})
+                  </span>
+                  <div class="flex items-center gap-2">
+                    <button type="button" onclick="openAssignCharsModal('${w.id}')" class="text-[10px] font-bold px-2 py-1 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center gap-0.5">
+                      <i data-lucide="user-plus" class="w-3 h-3"></i>追加・変更
+                    </button>
+                    <button type="button" onclick="filterByWorkAndGo('${w.id}')" class="text-[10px] font-bold flex items-center gap-0.5" style="color: ${color}">
+                      一覧 <i data-lucide="arrow-right" class="w-3 h-3"></i>
+                    </button>
+                  </div>
+                </div>
+                ${charBadgesHtml}
+              </div>
+
+              <!-- 出来事の時系列（タイムライン）セクション -->
+              <div class="mt-3 pt-3 border-t border-slate-100">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-[11px] font-bold text-slate-700 flex items-center gap-1">
+                    <i data-lucide="clock" class="w-3.5 h-3.5" style="color:${color}"></i>
+                    出来事の時系列 (${timeline.length})
+                  </span>
+                  <button type="button" onclick="openTimelineEventForm('${w.id}')" class="text-[10px] font-bold px-2 py-1 rounded-full text-white flex items-center gap-0.5 shadow-xs active:scale-95 transition-transform" style="background-color:${color}">
+                    <i data-lucide="plus" class="w-3 h-3"></i>出来事を追加
+                  </button>
+                </div>
+                ${timelineHtml}
               </div>
             </div>
           </div>
         `;
       }).join('');
 
-      return `<div class="p-4 space-y-3 fade-in">${items}</div>`;
+      return `<div class="p-4 space-y-3.5 fade-in">${items}</div>`;
     }
 
     function filterByWorkAndGo(workId) {
       selectedWorkFilter = workId;
       switchTab('chars');
+    }
+
+    // 作品に後付けでキャラクターを追加・解除するモーダル
+    function openAssignCharsModal(workId) {
+      const work = getWorkById(workId);
+      if (!work) return;
+      if (state.characters.length === 0) {
+        showToast('先に「キャラ」タブからキャラクターを作成してください', true);
+        return;
+      }
+
+      const listHtml = state.characters.map(c => {
+        const checked = (c.workIds || []).includes(workId);
+        return `
+          <label class="flex items-center gap-3 p-2.5 rounded-xl border border-slate-200 bg-slate-50 cursor-pointer hover:bg-slate-100 transition-colors">
+            <input type="checkbox" name="charIds" value="${c.id}" ${checked ? 'checked' : ''} class="w-4 h-4 accent-indigo-600 rounded shrink-0">
+            ${renderRoundCharIcon(c, { sizeClass: 'w-9 h-9', textClass: 'text-xs', borderWidth: 1.5 })}
+            <div class="min-w-0 flex-1">
+              <p class="text-xs font-bold text-slate-800 truncate">${escapeHtml(c.name)}</p>
+              ${c.reading ? `<p class="text-[10px] text-slate-400 truncate">${escapeHtml(c.reading)}</p>` : ''}
+            </div>
+          </label>
+        `;
+      }).join('');
+
+      const html = `
+        <form onsubmit="saveAssignChars(event, '${workId}')" class="space-y-4">
+          <p class="text-xs text-slate-600 leading-relaxed">
+            「<span class="font-bold text-slate-800">${escapeHtml(work.title)}</span>」に所属させるキャラクターにチェックを入れてください。
+          </p>
+          <div class="space-y-2 max-h-[55vh] overflow-y-auto pr-1">
+            ${listHtml}
+          </div>
+          <button type="submit" class="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold shadow-md">
+            所属キャラクターを更新する
+          </button>
+        </form>
+      `;
+      openModal('所属キャラの追加・変更', html);
+    }
+
+    function saveAssignChars(e, workId) {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const selectedIds = new Set(fd.getAll('charIds'));
+
+      state.characters.forEach(c => {
+        const current = Array.isArray(c.workIds) ? c.workIds : [];
+        if (selectedIds.has(c.id)) {
+          if (!current.includes(workId)) c.workIds = [...current, workId];
+        } else {
+          c.workIds = current.filter(id => id !== workId);
+        }
+      });
+
+      saveData();
+      closeModal();
+      showToast('所属キャラクターを更新しました');
+      render();
+    }
+
+    // 作品内の出来事（時系列）追加・編集モーダル
+    function openTimelineEventForm(workId, eventId = null) {
+      const work = getWorkById(workId);
+      if (!work) return;
+      const timeline = Array.isArray(work.timeline) ? work.timeline : [];
+      const ev = eventId ? timeline.find(item => item.id === eventId) : null;
+
+      const charCheckboxes = state.characters.map(c => {
+        const checked = ev ? (ev.charIds || []).includes(c.id) : false;
+        return `
+          <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-slate-200 bg-slate-50 cursor-pointer text-[11px] font-medium text-slate-700">
+            <input type="checkbox" name="charIds" value="${c.id}" ${checked ? 'checked' : ''} class="w-3.5 h-3.5 accent-indigo-600 rounded">
+            <span>${escapeHtml(c.name)}</span>
+          </label>
+        `;
+      }).join('');
+
+      const html = `
+        <form onsubmit="saveTimelineEventForm(event, '${workId}', '${eventId || ''}')" class="space-y-4">
+          <div class="text-[11px] font-bold text-slate-500 flex items-center gap-1.5">
+            <span class="w-2.5 h-2.5 rounded-full" style="background-color:${work.color || '#4F46E5'}"></span>
+            ${escapeHtml(work.title)}
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">時期・日付</label>
+            <input type="text" name="date" value="${escapeHtml(ev?.date || '')}" placeholder="例：第1章、2024年4月、10年前 など" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-indigo-500">
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">出来事タイトル <span class="text-rose-500">*</span></label>
+            <input type="text" name="title" required value="${escapeHtml(ev?.title || '')}" placeholder="例：時計塔での出会い" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-indigo-500">
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">詳細メモ</label>
+            <textarea name="memo" rows="3" placeholder="出来事の内容や背景メモ..." class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-indigo-500">${escapeHtml(ev?.memo || '')}</textarea>
+          </div>
+          ${state.characters.length > 0 ? `
+            <div>
+              <label class="block text-xs font-bold text-slate-700 mb-1.5">関係キャラクター（任意）</label>
+              <div class="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto">${charCheckboxes}</div>
+            </div>
+          ` : ''}
+          <button type="submit" class="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold shadow-md">
+            ${ev ? '出来事を更新する' : '時系列に追加する'}
+          </button>
+        </form>
+      `;
+      openModal(ev ? '出来事を編集' : '出来事を時系列に追加', html);
+    }
+
+    function saveTimelineEventForm(e, workId, eventId) {
+      e.preventDefault();
+      const work = getWorkById(workId);
+      if (!work) return;
+      if (!Array.isArray(work.timeline)) work.timeline = [];
+
+      const fd = new FormData(e.target);
+      const item = {
+        id: eventId || generateId('ev'),
+        date: (fd.get('date') || '').trim(),
+        title: (fd.get('title') || '').trim(),
+        memo: (fd.get('memo') || '').trim(),
+        charIds: fd.getAll('charIds')
+      };
+
+      if (eventId) {
+        const idx = work.timeline.findIndex(ev => ev.id === eventId);
+        if (idx !== -1) work.timeline[idx] = item;
+      } else {
+        work.timeline.push(item);
+      }
+
+      saveData();
+      closeModal();
+      showToast(eventId ? '出来事を更新しました' : '出来事を追加しました');
+      render();
+    }
+
+    function confirmDeleteTimelineEvent(workId, eventId) {
+      openConfirm('出来事の削除', 'この時系列イベントを削除しますか？', () => {
+        const work = getWorkById(workId);
+        if (!work || !Array.isArray(work.timeline)) return;
+        work.timeline = work.timeline.filter(ev => ev.id !== eventId);
+        saveData();
+        showToast('出来事を削除しました');
+        render();
+      });
     }
 
     // --- 3.2. 誕生日一覧ビュー（月ごと・日付順） ---
@@ -1211,7 +1451,6 @@
       return { month, day };
     }
 
-    // 今日から次の誕生日までの残り日数を計算（0 = 今日）
     function getDaysUntilBirthday(month, day) {
       const now = new Date();
       const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -1255,7 +1494,7 @@
           unset.push(c);
         }
       });
-      // 一番上に表示する「もうすぐ誕生日」ピックアップ（今日〜7日前のみ表示）
+
       const topUpcoming = upcomingList
         .filter(item => item.daysLeft >= 0 && item.daysLeft <= 7)
         .sort((a, b) => a.daysLeft - b.daysLeft || a.month - b.month || a.day - b.day);
@@ -1412,13 +1651,10 @@
         `;
       }
 
-      // 全キャラクターをメインカラーのHSLに基づいて色相環上に配置
       const pinsHtml = chars.map((c, idx) => {
         const main = c.mainColor || '#3B82F6';
         const { h, s } = hexToHsl(main);
-        // 0度（赤）を上方向(-90deg)に合わせて配置
         const angleRad = ((h - 90) * Math.PI) / 180;
-        // 彩度が低いほど中心寄り、高いほど外周寄り（重なり軽減のためわずかにオフセット）
         const baseRadius = Math.max(12, Math.min(44, 14 + (s / 100) * 30));
         const jitter = ((idx % 3) - 1) * 3.5;
         const radius = Math.max(10, Math.min(46, baseRadius + jitter));
@@ -1444,7 +1680,6 @@
         `;
       }).join('');
 
-      // 色相順に並べた下の丸アイコンリスト
       const sortedChars = [...chars].sort((a, b) => hexToHsl(a.mainColor).h - hexToHsl(b.mainColor).h);
       const listHtml = sortedChars.map(c => {
         const main = c.mainColor || '#3B82F6';
@@ -1479,21 +1714,17 @@
               <span class="text-[10px] font-bold text-pink-500 bg-pink-50 px-2.5 py-0.5 rounded-full">${chars.length}人</span>
             </div>
 
-            <!-- 色相環エリア -->
             <div class="relative w-full max-w-[240px] aspect-square mx-auto rounded-full shadow-inner border-4 border-white"
               style="background: conic-gradient(from 0deg, #ff4d4d, #ffa64d, #ffff4d, #4dff4d, #4dffff, #4d4dff, #ff4dff, #ff4d4d);">
-              <!-- 中央を白く抜いて ○ のリング状にするマスク（さらに半分の細さに調整） -->
               <div class="absolute inset-[4.5%] rounded-full bg-white shadow-inner border border-slate-100 pointer-events-none flex flex-col items-center justify-center">
                 <span class="text-[10px] font-bold tracking-widest text-pink-300">COLOR</span>
                 <span class="text-xs font-bold text-slate-400">CIRCLE</span>
               </div>
-              <!-- 全キャラの丸アイコン -->
               ${pinsHtml}
             </div>
             <p class="text-[10px] text-slate-400 text-center mt-3">丸いアイコンをタップするとキャラのプロフィールが開きます</p>
           </div>
 
-          <!-- 色相順一覧 -->
           <div>
             <h3 class="text-xs font-bold text-slate-600 mb-2.5 px-1">色相順キャラクター一覧</h3>
             <div class="grid grid-cols-2 gap-2.5">
@@ -1535,7 +1766,6 @@
             </div>
 
             <div class="flex items-center justify-between gap-2">
-              <!-- キャラA -->
               <div onclick="openCharDetail('${cA.id}')" class="flex-1 flex items-center gap-2 p-2 rounded-xl cursor-pointer active:scale-95 transition-transform" style="background-color: ${lightenHexColor(cA.mainColor || '#4F46E5', 90)}">
                 <div class="w-9 h-9 rounded-lg overflow-hidden shrink-0 flex items-center justify-center text-white text-xs font-bold" style="background-color: ${cA.mainColor || '#4F46E5'}">
                   ${cA.image ? `<img src="${cA.image}" class="w-full h-full object-cover">` : escapeHtml((cA.name || '?')[0])}
@@ -1545,7 +1775,6 @@
 
               <i data-lucide="arrow-left-right" class="w-4 h-4 text-slate-300 shrink-0"></i>
 
-              <!-- キャラB -->
               <div onclick="openCharDetail('${cB.id}')" class="flex-1 flex items-center gap-2 p-2 rounded-xl cursor-pointer active:scale-95 transition-transform" style="background-color: ${lightenHexColor(cB.mainColor || '#4F46E5', 90)}">
                 <div class="w-9 h-9 rounded-lg overflow-hidden shrink-0 flex items-center justify-center text-white text-xs font-bold" style="background-color: ${cB.mainColor || '#4F46E5'}">
                   ${cB.image ? `<img src="${cB.image}" class="w-full h-full object-cover">` : escapeHtml((cB.name || '?')[0])}
@@ -1664,6 +1893,47 @@
       document.getElementById('modal-overlay').classList.add('hidden');
     }
 
+    // キャラクター編集欄からその場で新規作品を追加
+    function addQuickWorkFromCharForm() {
+      const titleInput = document.getElementById('quick-work-title');
+      const colorInput = document.getElementById('quick-work-color');
+      const listEl = document.getElementById('char-form-works-list');
+      if (!titleInput || !listEl) return;
+
+      const title = titleInput.value.trim();
+      if (!title) {
+        showToast('作品名を入力してください', true);
+        titleInput.focus();
+        return;
+      }
+
+      const newWork = normalizeWork({
+        id: generateId('w'),
+        title,
+        color: colorInput?.value || '#4F46E5',
+        memo: '',
+        timeline: []
+      });
+      state.works.push(newWork);
+      saveData();
+
+      // 空表示メッセージがあれば消す
+      const emptyMsg = listEl.querySelector('.works-empty-msg');
+      if (emptyMsg) emptyMsg.remove();
+
+      const label = document.createElement('label');
+      label.className = 'flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 cursor-pointer';
+      label.innerHTML = `
+        <input type="checkbox" name="workIds" value="${newWork.id}" checked class="w-4 h-4 accent-indigo-600 rounded">
+        <span class="w-2.5 h-2.5 rounded-full" style="background-color:${newWork.color}"></span>
+        <span class="text-xs font-medium text-slate-700">${escapeHtml(newWork.title)}</span>
+      `;
+      listEl.appendChild(label);
+
+      titleInput.value = '';
+      showToast(`作品「${newWork.title}」を追加しました`);
+    }
+
     // キャラクター追加・編集フォーム
     let tempImageBase64 = '';
     let tempFaceIcon = { x: 50, y: 20, scale: 1.2 };
@@ -1766,7 +2036,6 @@
       if (!faceDragState) return;
       const dx = e.clientX - faceDragState.startX;
       const dy = e.clientY - faceDragState.startY;
-      // ドラッグ方向に画像が動くよう object-position を反転調整
       tempFaceIcon.x = Math.max(0, Math.min(100, faceDragState.origX - dx * 0.7));
       tempFaceIcon.y = Math.max(0, Math.min(100, faceDragState.origY - dy * 0.7));
       updateFaceIconPreview();
@@ -1829,10 +2098,17 @@
             </div>
           </div>
 
-          <!-- 所属作品（複数選択可） -->
+          <!-- 所属作品（複数選択可＋その場で新規作成） -->
           <div>
             <label class="block text-xs font-bold text-slate-700 mb-1.5">所属作品（複数選択可）</label>
-            ${state.works.length > 0 ? `<div class="grid grid-cols-1 gap-1.5">${workCheckboxes}</div>` : `<p class="text-xs text-slate-400">※「作品」タブから先に作品を追加できます</p>`}
+            <div id="char-form-works-list" class="grid grid-cols-1 gap-1.5">
+              ${state.works.length > 0 ? workCheckboxes : `<p class="works-empty-msg text-xs text-slate-400">下の欄から新しい作品を追加できます</p>`}
+            </div>
+            <div class="mt-2 flex items-center gap-1.5">
+              <input id="quick-work-color" type="color" value="#4F46E5" class="w-8 h-8 rounded-lg border border-slate-200 cursor-pointer shrink-0 bg-white">
+              <input id="quick-work-title" type="text" placeholder="新しい作品名を入力して追加..." class="flex-1 min-w-0 border border-slate-200 rounded-xl px-2.5 py-1.5 text-xs focus:outline-none focus:border-indigo-500">
+              <button type="button" onclick="addQuickWorkFromCharForm()" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold shrink-0">＋ 追加</button>
+            </div>
           </div>
 
           <!-- 名前・読み -->
@@ -1853,7 +2129,6 @@
               <i data-lucide="user" class="w-3.5 h-3.5 text-indigo-600"></i>
               基本情報
             </h4>
-            <!-- 年齢・身長・血液型 -->
             <div class="grid grid-cols-3 gap-2">
               <div>
                 <label class="block text-[11px] font-bold text-slate-600 mb-1">年齢 <span class="text-[10px] font-normal text-slate-400">(数字)</span></label>
@@ -1881,7 +2156,6 @@
                 </select>
               </div>
             </div>
-            <!-- 誕生日・星座（自動計算つき） -->
             <div class="grid grid-cols-2 gap-2.5">
               <div>
                 <label class="block text-[11px] font-bold text-slate-600 mb-1">誕生日</label>
@@ -1894,7 +2168,7 @@
             </div>
           </div>
 
-          <!-- セクション2：学校生活（空欄OK） -->
+          <!-- セクション2：学校生活 -->
           <div class="p-3.5 bg-slate-50 rounded-2xl border border-slate-200/80 space-y-3">
             <h4 class="text-xs font-bold text-slate-700 flex items-center gap-1.5">
               <i data-lucide="graduation-cap" class="w-3.5 h-3.5 text-indigo-600"></i>
@@ -1929,7 +2203,7 @@
             <textarea name="family" rows="2" placeholder="例：父、母、姉" class="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-2 text-sm focus:outline-none focus:border-indigo-500">${escapeHtml(char?.family || '')}</textarea>
           </div>
 
-          <!-- セクション4：趣味・特技・好きなもの・苦手なもの -->
+          <!-- セクション4：趣味・好み -->
           <div class="p-3.5 bg-slate-50 rounded-2xl border border-slate-200/80 space-y-2.5">
             <h4 class="text-xs font-bold text-slate-700 flex items-center gap-1.5">
               <i data-lucide="heart" class="w-3.5 h-3.5 text-indigo-600"></i>
@@ -2066,7 +2340,7 @@
       render();
     }
 
-    // 作品追加・編集フォーム
+    // 作品追加・編集フォーム（既存timelineを保持）
     function openWorkForm(workId = null) {
       const work = workId ? getWorkById(workId) : null;
       const html = `
@@ -2097,12 +2371,14 @@
     function saveWorkForm(e, workId) {
       e.preventDefault();
       const fd = new FormData(e.target);
-      const data = {
+      const existing = workId ? getWorkById(workId) : null;
+      const data = normalizeWork({
         id: workId || generateId('w'),
         title: fd.get('title').trim(),
         color: fd.get('color') || '#4F46E5',
-        memo: fd.get('memo').trim()
-      };
+        memo: fd.get('memo').trim(),
+        timeline: existing ? existing.timeline : []
+      });
       if (workId) {
         const idx = state.works.findIndex(w => w.id === workId);
         if (idx !== -1) state.works[idx] = data;
@@ -2240,6 +2516,7 @@
     function confirmResetData() {
       openConfirm('データの初期化', 'すべてのデータを削除し、サンプルデータに戻しますか？', () => {
         state = JSON.parse(JSON.stringify(DEFAULT_DATA));
+        state.works = state.works.map(normalizeWork);
         selectedWorkFilter = 'all';
         selectedSchoolFilter = 'all';
         searchQuery = '';
@@ -2278,7 +2555,7 @@
           const parsed = JSON.parse(e.target.result);
           if (Array.isArray(parsed.works) && Array.isArray(parsed.characters) && Array.isArray(parsed.relations)) {
             state = {
-              works: parsed.works,
+              works: parsed.works.map(normalizeWork),
               characters: parsed.characters.map(normalizeCharacter),
               relations: parsed.relations
             };
@@ -2306,7 +2583,6 @@
       const msgEl = document.getElementById('toast-msg');
       if (!toast || !msgEl) return;
       msgEl.textContent = msg;
-      // Lucideが<i>を<svg>に置換するため、両方に対応してアイコンを差し替える
       const oldIcon = toast.querySelector('i, svg');
       const iconName = isError ? 'alert-circle' : 'check-circle-2';
       const iconColor = isError ? 'text-rose-400' : 'text-pink-300';
