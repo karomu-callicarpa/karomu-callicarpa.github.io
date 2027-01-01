@@ -101,7 +101,7 @@
       </button>
       <button onclick="switchTab('colors')" data-tab="colors" class="nav-btn flex flex-col items-center justify-center w-14 py-1.5 rounded-2xl transition-all text-slate-400 hover:text-pink-400">
         <i data-lucide="palette" class="w-5 h-5 mb-0.5"></i>
-        <span class="text-[10px] font-bold">カラー</span>
+        <span class="text-[10px] font-bold">その他</span>
       </button>
       <button onclick="switchTab('relations')" data-tab="relations" class="nav-btn flex flex-col items-center justify-center w-14 py-1.5 rounded-2xl transition-all text-slate-400 hover:text-pink-400">
         <i data-lucide="git-fork" class="w-5 h-5 mb-0.5"></i>
@@ -175,9 +175,21 @@
     let currentTab = 'chars';
     let selectedWorkFilter = 'all';
     let selectedSchoolFilter = 'all';
+    let selectedTagFilter = 'all';
+    let colorViewMode = 'circle'; // 'circle' | 'age' | 'height' | 'blood'
+    let ageSortOrder = 'asc'; // 'asc' | 'desc'
+    let heightSortOrder = 'desc'; // 'desc' | 'asc'
     let searchQuery = '';
     let activeCharId = null; // 詳細表示中のキャラクターID
-    let confirmCallback = null;
+    let tempImageBase64 = '';
+    let tempFaceIcon = { x: 50, y: 20, scale: 1.2 };
+    let tempCustomFields = [];
+    let faceDragState = null;
+    // 作品カードの「所属キャラ」「出来事の時系列」折りたたみ状態
+    const workSectionState = {
+      chars: {},
+      timeline: {}
+    };
 
     // 初期サンプルデータ（初回起動時のみ投入）
     const DEFAULT_DATA = {
@@ -518,10 +530,21 @@
         specialSkill: c.specialSkill || '',
         likes: c.likes || '',
         dislikes: c.dislikes || '',
+        tags: Array.isArray(c.tags)
+          ? c.tags.map(t => String(t).trim()).filter(Boolean)
+          : (typeof c.tags === 'string' ? c.tags.split(/[、,]/).map(t => t.trim()).filter(Boolean) : []),
         mainColor: c.mainColor || '#3B82F6',
         subColor: c.subColor || '#EFF6FF',
         image: c.image || '',
         faceIcon: normalizeFaceIcon(c.faceIcon),
+        customFields: Array.isArray(c.customFields)
+          ? c.customFields
+              .filter(f => f && typeof f === 'object')
+              .map(f => ({
+                label: String(f.label || '').trim(),
+                value: String(f.value || '').trim()
+              }))
+          : [],
         bio: c.bio || ''
       };
     }
@@ -570,6 +593,7 @@
         };
         selectedWorkFilter = 'all';
         selectedSchoolFilter = 'all';
+        selectedTagFilter = 'all';
         searchQuery = '';
         activeCharId = null;
         saveData();
@@ -778,7 +802,13 @@
         fabBtn.classList.add('hidden');
         mainContent.innerHTML = renderBirthdaysView();
       } else if (currentTab === 'colors') {
-        headerTitle.textContent = 'カラーサークル';
+        const modeTitles = {
+          circle: 'カラーサークル',
+          age: '年齢順',
+          height: '身長順',
+          blood: '血液型別'
+        };
+        headerTitle.textContent = modeTitles[colorViewMode] || 'その他';
         fabBtn.classList.add('hidden');
         mainContent.innerHTML = renderColorCircleView();
       } else if (currentTab === 'relations') {
@@ -830,7 +860,7 @@
           const count = state.characters.filter(c => (c.school || '').trim() === school).length;
           const active = selectedSchoolFilter === school;
           schoolTabsHtml += `
-            <button onclick="setSchoolFilter('${escapeHtml(school).replace(/'/g, "\\'")}')" class="shrink-0 px-3 py-1 rounded-full text-[11px] font-medium transition-all ${active ? 'bg-indigo-500 text-white shadow-xs' : 'bg-white text-slate-600 border border-slate-200'}">
+            <button data-school="${escapeHtml(school)}" onclick="setSchoolFilter(this.dataset.school)" class="shrink-0 px-3 py-1 rounded-full text-[11px] font-medium transition-all ${active ? 'bg-indigo-500 text-white shadow-xs' : 'bg-white text-slate-600 border border-slate-200'}">
               ${escapeHtml(school)} (${count})
             </button>
           `;
@@ -846,6 +876,42 @@
         }
       }
 
+      // タグ・部活フィルタタブ（登録されている tags と club を自動抽出）
+      const getCharFilterTags = (c) => {
+        const list = [];
+        const club = String(c.club || '').trim();
+        if (club && club !== '-' && club !== '—') list.push(club);
+        if (Array.isArray(c.tags)) {
+          c.tags.forEach(t => {
+            const cleaned = String(t).trim();
+            if (cleaned && !list.includes(cleaned)) list.push(cleaned);
+          });
+        }
+        return list;
+      };
+
+      const allTagNames = [...new Set(
+        state.characters.flatMap(c => getCharFilterTags(c))
+      )].sort((a, b) => a.localeCompare(b, 'ja'));
+
+      let tagTabsHtml = '';
+      if (allTagNames.length > 0) {
+        tagTabsHtml = `
+          <button onclick="setTagFilter('all')" class="shrink-0 px-3 py-1 rounded-full text-[11px] font-bold transition-all flex items-center gap-1 ${selectedTagFilter === 'all' ? 'bg-pink-500 text-white shadow-xs' : 'bg-white text-slate-500 border border-pink-100'}">
+            <i data-lucide="tag" class="w-3 h-3"></i>タグ
+          </button>
+        `;
+        allTagNames.forEach(tag => {
+          const count = state.characters.filter(c => getCharFilterTags(c).includes(tag)).length;
+          const active = selectedTagFilter === tag;
+          tagTabsHtml += `
+            <button data-tag="${escapeHtml(tag)}" onclick="setTagFilter(this.dataset.tag)" class="shrink-0 px-3 py-1 rounded-full text-[11px] font-medium transition-all ${active ? 'bg-purple-500 text-white shadow-xs' : 'bg-white text-slate-600 border border-pink-100'}">
+              #${escapeHtml(tag)} (${count})
+            </button>
+          `;
+        });
+      }
+
       // フィルタリングと検索
       const q = searchQuery.trim().toLowerCase();
       const filtered = state.characters.filter(c => {
@@ -856,11 +922,16 @@
           selectedSchoolFilter === 'all' ||
           (selectedSchoolFilter === '__none__' ? !charSchool : charSchool === selectedSchoolFilter);
         if (!matchSchool) return false;
+        const charTags = getCharFilterTags(c);
+        const matchTag = selectedTagFilter === 'all' || charTags.includes(selectedTagFilter);
+        if (!matchTag) return false;
         if (!q) return true;
         const workNames = (c.workIds || []).map(id => getWorkById(id)?.title || '').join(' ').toLowerCase();
+        const tagText = charTags.join(' ').toLowerCase();
         return (c.name || '').toLowerCase().includes(q) ||
                (c.reading || '').toLowerCase().includes(q) ||
                charSchool.toLowerCase().includes(q) ||
+               tagText.includes(q) ||
                workNames.includes(q);
       });
 
@@ -937,6 +1008,13 @@
             </div>
           ` : ''}
 
+          <!-- タグ・部活絞り込みタブ -->
+          ${tagTabsHtml ? `
+            <div class="flex gap-1.5 overflow-x-auto no-scrollbar px-4 pb-2">
+              ${tagTabsHtml}
+            </div>
+          ` : ''}
+
           <!-- キャラクターグリッド -->
           <div class="grid grid-cols-2 gap-3 px-4 pt-2 pb-6">
             ${cardsHtml}
@@ -952,6 +1030,11 @@
 
     function setSchoolFilter(school) {
       selectedSchoolFilter = school;
+      render();
+    }
+
+    function setTagFilter(tag) {
+      selectedTagFilter = tag;
       render();
     }
 
@@ -987,7 +1070,7 @@
         <div class="mt-4 pt-3.5 border-t border-slate-100">
           <h3 class="text-[11px] font-bold text-slate-700 flex items-center gap-1.5 mb-2.5">
             <span class="w-1.5 h-3.5 rounded-full inline-block" style="background-color: ${main}"></span>
-            学校・所属情報
+            学校・所属
           </h3>
           <div class="grid grid-cols-2 gap-2">
             ${schoolItems.map(item => `
@@ -1034,16 +1117,46 @@
         </div>
       `;
 
+      // キャラクターごとの任意追加欄（何も入力されていない場合は非表示）
+      const validCustomFields = (Array.isArray(char.customFields) ? char.customFields : [])
+        .filter(f => f && (String(f.label || '').trim() || String(f.value || '').trim()));
+      const customFieldsSectionHtml = validCustomFields.length > 0
+        ? `
+          <div class="mt-4 pt-3.5 border-t border-slate-100">
+            <h3 class="text-[11px] font-bold text-slate-700 flex items-center gap-1.5 mb-2.5">
+              <span class="w-1.5 h-3.5 rounded-full inline-block" style="background-color: ${main}"></span>
+              その他設定
+            </h3>
+            <div class="space-y-2">
+              ${validCustomFields.map(item => `
+                <div class="rounded-xl px-3 py-2 border" style="background-color: ${softBg}; border-color: ${main}20">
+                  ${item.label ? `<p class="text-[9px] font-bold tracking-wider text-slate-600">${escapeHtml(item.label)}</p>` : ''}
+                  <p class="text-xs font-bold text-slate-800 mt-0.5 break-words whitespace-pre-wrap">${escapeHtml(item.value || '—')}</p>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        `
+        : '';
+
       // このキャラクターが関わる関係性
       const myRelations = state.relations.filter(r => r.charA === char.id || r.charB === char.id);
       const relationsHtml = myRelations.length > 0
         ? myRelations.map(r => {
-            const partnerId = r.charA === char.id ? r.charB : r.charA;
+            const isCharA = r.charA === char.id;
+            const partnerId = isCharA ? r.charB : r.charA;
             const partner = getCharById(partnerId);
             if (!partner) return '';
             const crossover = isCrossoverRelation(char, partner);
             const partnerMain = partner.mainColor || '#4F46E5';
             const partnerSoftBg = lightenHexColor(partnerMain, 90);
+            const dir = r.direction || 'both';
+            const dirIcon = dir === 'both'
+              ? 'arrow-left-right'
+              : ((dir === 'a_to_b' && isCharA) || (dir === 'b_to_a' && !isCharA) ? 'arrow-right' : 'arrow-left');
+            const dirTitle = dir === 'both'
+              ? '双方向'
+              : ((dir === 'a_to_b' && isCharA) || (dir === 'b_to_a' && !isCharA) ? '自分から相手へ' : '相手から自分へ');
             return `
               <div onclick="openCharDetail('${partner.id}')" class="rounded-2xl p-3 border flex items-center gap-3 cursor-pointer active:scale-[0.98] transition-transform" style="background-color: ${partnerSoftBg}; border-color: ${partnerMain}25">
                 <div class="w-10 h-10 rounded-full overflow-hidden shrink-0 border-2 flex items-center justify-center text-white text-xs font-bold" style="border-color: ${partnerMain}; background-color: ${partnerMain}">
@@ -1052,7 +1165,10 @@
                 <div class="min-w-0 flex-1">
                   <div class="flex items-center gap-1.5 flex-wrap">
                     <span class="text-xs font-bold text-slate-900 truncate">${escapeHtml(partner.name)}</span>
-                    <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white text-slate-700 border border-slate-200">${escapeHtml(r.label)}</span>
+                    <span class="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-white text-slate-700 border border-slate-200" title="${dirTitle}">
+                      <i data-lucide="${dirIcon}" class="w-3 h-3" style="color: ${partnerMain}"></i>
+                      ${escapeHtml(r.label)}
+                    </span>
                     ${crossover ? `<span class="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800">別作品</span>` : ''}
                   </div>
                   ${r.memo ? `<p class="text-[11px] text-slate-600 mt-1 line-clamp-2">${escapeHtml(r.memo)}</p>` : ''}
@@ -1083,6 +1199,11 @@
                       ${escapeHtml(w.title)}
                     </span>
                   `).join('')}
+                  ${(char.tags || []).map(t => `
+                    <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white/75 text-slate-700 shadow-xs">
+                      #${escapeHtml(t)}
+                    </span>
+                  `).join('')}
                 </div>
               </div>
             </div>
@@ -1091,36 +1212,8 @@
           <!-- プロフィールカード本体 -->
           <div class="px-4 -mt-8 relative z-10 space-y-4">
             <div class="bg-white rounded-3xl p-4 border border-slate-100 cute-shadow">
-              <!-- 上段：年齢 / 誕生日 / 星座 -->
-              <div class="grid grid-cols-3 gap-2">
-                <div class="rounded-xl px-2.5 py-2 text-center border" style="background-color: ${softBg}; border-color: ${main}20">
-                  <p class="text-[9px] font-bold tracking-wider text-slate-600">年齢</p>
-                  <p class="text-xs font-bold text-slate-800 mt-0.5">${escapeHtml(formatAge(char.age))}</p>
-                </div>
-                <div class="rounded-xl px-2.5 py-2 text-center border" style="background-color: ${softBg}; border-color: ${main}20">
-                  <p class="text-[9px] font-bold tracking-wider text-slate-600">誕生日</p>
-                  <p class="text-xs font-bold text-slate-800 mt-0.5">${escapeHtml(formatBirthday(char.birthday))}</p>
-                </div>
-                <div class="rounded-xl px-2.5 py-2 text-center border" style="background-color: ${softBg}; border-color: ${main}20">
-                  <p class="text-[9px] font-bold tracking-wider text-slate-600">星座</p>
-                  <p class="text-xs font-bold text-slate-800 mt-0.5">${escapeHtml(displayZodiac || '—')}</p>
-                </div>
-              </div>
-
-              <!-- 下段：身長 / 血液型 -->
-              <div class="grid grid-cols-2 gap-2 mt-2">
-                <div class="rounded-xl px-3 py-2 text-center border" style="background-color: ${softBg}; border-color: ${main}20">
-                  <p class="text-[9px] font-bold tracking-wider text-slate-600">身長</p>
-                  <p class="text-xs font-bold text-slate-800 mt-0.5">${escapeHtml(formatHeight(char.height))}</p>
-                </div>
-                <div class="rounded-xl px-3 py-2 text-center border" style="background-color: ${softBg}; border-color: ${main}20">
-                  <p class="text-[9px] font-bold tracking-wider text-slate-600">血液型</p>
-                  <p class="text-xs font-bold text-slate-800 mt-0.5">${escapeHtml(char.bloodType || '—')}</p>
-                </div>
-              </div>
-
               <!-- イメージカラー -->
-              <div class="mt-4 pt-3.5 border-t border-slate-100 flex items-center justify-between gap-2">
+              <div class="mb-3.5 pb-3.5 border-b border-slate-100 flex items-center justify-between gap-2">
                 <span class="text-[11px] font-bold text-slate-700 flex items-center gap-1.5">
                   <span class="w-1.5 h-3.5 rounded-full inline-block" style="background-color: ${main}"></span>
                   イメージカラー
@@ -1137,9 +1230,45 @@
                 </div>
               </div>
 
+              <!-- プロフィール（年齢・誕生日・星座・身長・血液型） -->
+              <div>
+                <h3 class="text-[11px] font-bold text-slate-700 flex items-center gap-1.5 mb-2.5">
+                  <span class="w-1.5 h-3.5 rounded-full inline-block" style="background-color: ${main}"></span>
+                  プロフィール
+                </h3>
+                <!-- 上段：年齢 / 誕生日 / 星座 -->
+                <div class="grid grid-cols-3 gap-2">
+                  <div class="rounded-xl px-2.5 py-2 text-center border" style="background-color: ${softBg}; border-color: ${main}20">
+                    <p class="text-[9px] font-bold tracking-wider text-slate-600">年齢</p>
+                    <p class="text-xs font-bold text-slate-800 mt-0.5">${escapeHtml(formatAge(char.age))}</p>
+                  </div>
+                  <div class="rounded-xl px-2.5 py-2 text-center border" style="background-color: ${softBg}; border-color: ${main}20">
+                    <p class="text-[9px] font-bold tracking-wider text-slate-600">誕生日</p>
+                    <p class="text-xs font-bold text-slate-800 mt-0.5">${escapeHtml(formatBirthday(char.birthday))}</p>
+                  </div>
+                  <div class="rounded-xl px-2.5 py-2 text-center border" style="background-color: ${softBg}; border-color: ${main}20">
+                    <p class="text-[9px] font-bold tracking-wider text-slate-600">星座</p>
+                    <p class="text-xs font-bold text-slate-800 mt-0.5">${escapeHtml(displayZodiac || '—')}</p>
+                  </div>
+                </div>
+
+                <!-- 下段：身長 / 血液型 -->
+                <div class="grid grid-cols-2 gap-2 mt-2">
+                  <div class="rounded-xl px-3 py-2 text-center border" style="background-color: ${softBg}; border-color: ${main}20">
+                    <p class="text-[9px] font-bold tracking-wider text-slate-600">身長</p>
+                    <p class="text-xs font-bold text-slate-800 mt-0.5">${escapeHtml(formatHeight(char.height))}</p>
+                  </div>
+                  <div class="rounded-xl px-3 py-2 text-center border" style="background-color: ${softBg}; border-color: ${main}20">
+                    <p class="text-[9px] font-bold tracking-wider text-slate-600">血液型</p>
+                    <p class="text-xs font-bold text-slate-800 mt-0.5">${escapeHtml(char.bloodType || '—')}</p>
+                  </div>
+                </div>
+              </div>
+
               ${schoolSectionHtml}
               ${familySectionHtml}
               ${preferenceSectionHtml}
+              ${customFieldsSectionHtml}
 
               <!-- プロフィール紹介文 -->
               <div class="mt-4 pt-3.5 border-t border-slate-100">
@@ -1189,6 +1318,8 @@
         const workChars = state.characters.filter(c => (c.workIds || []).includes(w.id));
         const timeline = Array.isArray(w.timeline) ? w.timeline : [];
         const color = w.color || '#4F46E5';
+        const isCharsOpen = workSectionState.chars[w.id] !== false;
+        const isTimelineOpen = workSectionState.timeline[w.id] !== false;
 
         const charBadgesHtml = workChars.length > 0
           ? `<div class="flex flex-wrap gap-1.5 mt-2">
@@ -1239,21 +1370,23 @@
             <div class="flex-1 min-w-0">
               <!-- 作品ヘッダー -->
               <div class="flex items-start justify-between gap-2">
-                <h3 class="text-base font-bold text-slate-900 leading-snug">${escapeHtml(w.title)}</h3>
-                <div class="flex items-center gap-1 shrink-0">
-                  <button onclick="openWorkForm('${w.id}')" class="p-1.5 text-slate-400 hover:text-indigo-600 rounded-lg hover:bg-slate-50" title="作品を編集"><i data-lucide="edit-3" class="w-4 h-4"></i></button>
-                  <button onclick="confirmDeleteWork('${w.id}')" class="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50" title="作品を削除"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+                <div class="min-w-0 flex-1">
+                  <h3 class="text-sm font-bold text-slate-900 break-words">${escapeHtml(w.title)}</h3>
+                  ${w.memo ? `<p class="text-xs text-slate-500 mt-1 leading-relaxed whitespace-pre-wrap">${escapeHtml(w.memo)}</p>` : ''}
+                </div>
+                <div class="flex items-center gap-0.5 shrink-0">
+                  <button type="button" onclick="openWorkForm('${w.id}')" class="p-1.5 text-slate-400 hover:text-indigo-600 rounded-lg hover:bg-slate-50" title="作品を編集"><i data-lucide="edit-3" class="w-4 h-4"></i></button>
+                  <button type="button" onclick="confirmDeleteWork('${w.id}')" class="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50" title="作品を削除"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
                 </div>
               </div>
-              <p class="text-xs text-slate-600 mt-1 leading-relaxed">${escapeHtml(w.memo || '世界観メモ未設定')}</p>
-
-              <!-- 所属キャラクターセクション（後付け追加・解除可能） -->
+              <!-- 所属キャラクターセクション（後付け追加・解除可能・折りたたみ対応） -->
               <div class="mt-3 pt-3 border-t border-slate-100">
                 <div class="flex items-center justify-between gap-2">
-                  <span class="text-[11px] font-bold text-slate-700 flex items-center gap-1">
+                  <button type="button" onclick="toggleWorkSection('chars', '${w.id}')" class="text-[11px] font-bold text-slate-700 flex items-center gap-1 hover:opacity-75 transition-opacity">
+                    <i data-lucide="${isCharsOpen ? 'chevron-down' : 'chevron-right'}" class="w-3.5 h-3.5 text-slate-400"></i>
                     <i data-lucide="users" class="w-3.5 h-3.5" style="color:${color}"></i>
                     所属キャラ (${workChars.length})
-                  </span>
+                  </button>
                   <div class="flex items-center gap-2">
                     <button type="button" onclick="openAssignCharsModal('${w.id}')" class="text-[10px] font-bold px-2 py-1 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center gap-0.5">
                       <i data-lucide="user-plus" class="w-3 h-3"></i>追加・変更
@@ -1263,21 +1396,22 @@
                     </button>
                   </div>
                 </div>
-                ${charBadgesHtml}
+                ${isCharsOpen ? charBadgesHtml : ''}
               </div>
 
-              <!-- 出来事の時系列（タイムライン）セクション -->
+              <!-- 出来事の時系列（タイムライン）セクション（折りたたみ対応） -->
               <div class="mt-3 pt-3 border-t border-slate-100">
                 <div class="flex items-center justify-between gap-2">
-                  <span class="text-[11px] font-bold text-slate-700 flex items-center gap-1">
+                  <button type="button" onclick="toggleWorkSection('timeline', '${w.id}')" class="text-[11px] font-bold text-slate-700 flex items-center gap-1 hover:opacity-75 transition-opacity">
+                    <i data-lucide="${isTimelineOpen ? 'chevron-down' : 'chevron-right'}" class="w-3.5 h-3.5 text-slate-400"></i>
                     <i data-lucide="clock" class="w-3.5 h-3.5" style="color:${color}"></i>
                     出来事の時系列 (${timeline.length})
-                  </span>
+                  </button>
                   <button type="button" onclick="openTimelineEventForm('${w.id}')" class="text-[10px] font-bold px-2 py-1 rounded-full text-white flex items-center gap-0.5 shadow-xs active:scale-95 transition-transform" style="background-color:${color}">
                     <i data-lucide="plus" class="w-3 h-3"></i>出来事を追加
                   </button>
                 </div>
-                ${timelineHtml}
+                ${isTimelineOpen ? timelineHtml : ''}
               </div>
             </div>
           </div>
@@ -1285,6 +1419,13 @@
       }).join('');
 
       return `<div class="p-4 space-y-3.5 fade-in">${items}</div>`;
+    }
+
+    function toggleWorkSection(section, workId) {
+      if (!workSectionState[section]) workSectionState[section] = {};
+      const currentOpen = workSectionState[section][workId] !== false;
+      workSectionState[section][workId] = !currentOpen;
+      render();
     }
 
     function filterByWorkAndGo(workId) {
@@ -1646,11 +1787,178 @@
               <i data-lucide="palette" class="w-7 h-7"></i>
             </div>
             <p class="text-sm font-medium text-slate-700">キャラクターがまだいません</p>
-            <p class="text-xs text-slate-400 mt-1">「キャラ」タブから追加すると色相環に表示されます</p>
+            <p class="text-xs text-slate-400 mt-1">「キャラ」タブから追加すると表示されます</p>
           </div>
         `;
       }
 
+      // 切り替えサブタブ（カラー / 年齢 / 身長順 / 血液型別）
+      const subTabsHtml = `
+        <div class="flex gap-1.5 bg-white/80 p-1 rounded-2xl border border-pink-100 shadow-xs">
+          <button type="button" onclick="setColorViewMode('circle')" class="flex-1 py-1.5 rounded-xl text-[11px] font-bold transition-all flex items-center justify-center gap-1 ${colorViewMode === 'circle' ? 'bg-gradient-to-r from-pink-400 to-purple-400 text-white shadow-xs' : 'text-slate-500 hover:text-pink-500'}">
+            <i data-lucide="palette" class="w-3.5 h-3.5"></i>カラー
+          </button>
+          <button type="button" onclick="setColorViewMode('age')" class="flex-1 py-1.5 rounded-xl text-[11px] font-bold transition-all flex items-center justify-center gap-1 ${colorViewMode === 'age' ? 'bg-gradient-to-r from-pink-400 to-purple-400 text-white shadow-xs' : 'text-slate-500 hover:text-pink-500'}">
+            <i data-lucide="calendar" class="w-3.5 h-3.5"></i>年齢
+          </button>
+          <button type="button" onclick="setColorViewMode('height')" class="flex-1 py-1.5 rounded-xl text-[11px] font-bold transition-all flex items-center justify-center gap-1 ${colorViewMode === 'height' ? 'bg-gradient-to-r from-pink-400 to-purple-400 text-white shadow-xs' : 'text-slate-500 hover:text-pink-500'}">
+            <i data-lucide="ruler" class="w-3.5 h-3.5"></i>身長順
+          </button>
+          <button type="button" onclick="setColorViewMode('blood')" class="flex-1 py-1.5 rounded-xl text-[11px] font-bold transition-all flex items-center justify-center gap-1 ${colorViewMode === 'blood' ? 'bg-gradient-to-r from-pink-400 to-purple-400 text-white shadow-xs' : 'text-slate-500 hover:text-pink-500'}">
+            <i data-lucide="droplets" class="w-3.5 h-3.5"></i>血液型
+          </button>
+        </div>
+      `;
+
+      let contentHtml = '';
+      if (colorViewMode === 'age') {
+        contentHtml = renderAgeRankingContent(chars);
+      } else if (colorViewMode === 'height') {
+        contentHtml = renderHeightRankingContent(chars);
+      } else if (colorViewMode === 'blood') {
+        contentHtml = renderBloodTypeContent(chars);
+      } else {
+        contentHtml = renderColorWheelContent(chars);
+      }
+
+      return `
+        <div class="p-4 space-y-4 fade-in pb-8">
+          ${subTabsHtml}
+          ${contentHtml}
+        </div>
+      `;
+    }
+
+    function setColorViewMode(mode) {
+      colorViewMode = mode;
+      render();
+    }
+
+    function toggleAgeSortOrder() {
+      ageSortOrder = ageSortOrder === 'asc' ? 'desc' : 'asc';
+      render();
+    }
+
+    function toggleHeightSortOrder() {
+      heightSortOrder = heightSortOrder === 'desc' ? 'asc' : 'desc';
+      render();
+    }
+
+    function parseAgeValue(val) {
+      if (val === null || val === undefined) return null;
+      const s = String(val).replace(/[０-９．]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0)).trim();
+      if (!s) return null;
+      const match = s.match(/^(\d+(?:\.\d+)?)/);
+      if (!match) return null;
+      const num = parseFloat(match[1]);
+      return Number.isFinite(num) ? num : null;
+    }
+
+    function renderAgeRankingContent(chars) {
+      const withAge = [];
+      const unset = [];
+
+      chars.forEach(c => {
+        const num = parseAgeValue(c.age);
+        if (num !== null) {
+          withAge.push({ char: c, ageNum: num });
+        } else {
+          unset.push(c);
+        }
+      });
+
+      withAge.sort((a, b) => ageSortOrder === 'asc' ? a.ageNum - b.ageNum : b.ageNum - a.ageNum);
+
+      // 同じ年齢ごとにグループ化
+      const groups = [];
+      withAge.forEach(item => {
+        const last = groups[groups.length - 1];
+        if (last && last.ageNum === item.ageNum) {
+          last.chars.push(item.char);
+        } else {
+          groups.push({ ageNum: item.ageNum, label: formatAge(item.ageNum), chars: [item.char] });
+        }
+      });
+
+      const listHtml = groups.length > 0
+        ? groups.map(g => `
+            <div class="bg-white rounded-3xl p-3.5 border border-pink-100 cute-shadow">
+              <div class="flex items-center justify-between mb-2.5 px-0.5">
+                <span class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-pink-50 text-pink-600 border border-pink-100">
+                  ${escapeHtml(g.label)}
+                </span>
+                <span class="text-[10px] font-bold text-slate-400">${g.chars.length}人</span>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                ${g.chars.map(c => `
+                  <button
+                    type="button"
+                    onclick="openCharDetail('${c.id}')"
+                    class="rounded-2xl p-2 border border-slate-100 bg-slate-50/60 hover:bg-slate-50 flex items-center gap-2 text-left active:scale-[0.98] transition-transform"
+                  >
+                    ${renderRoundCharIcon(c, { sizeClass: 'w-9 h-9', textClass: 'text-xs', borderWidth: 2 })}
+                    <div class="min-w-0 flex-1">
+                      <p class="text-xs font-bold text-slate-800 truncate">${escapeHtml(c.name)}</p>
+                      ${c.reading ? `<p class="text-[9px] text-slate-400 truncate">${escapeHtml(c.reading)}</p>` : ''}
+                    </div>
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+          `).join('')
+        : `<p class="text-xs text-slate-400 text-center py-6 bg-white rounded-2xl border border-pink-100">年齢が登録されているキャラクターがいません</p>`;
+
+      const unsetHtml = unset.length > 0
+        ? `
+          <div class="pt-1">
+            <div class="flex items-center gap-2 mb-2 px-1">
+              <span class="text-xs font-bold text-slate-500 bg-slate-100 px-2.5 py-0.5 rounded-full">年齢未設定・不明</span>
+              <span class="text-[10px] text-slate-400">${unset.length}人</span>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              ${unset.map(c => `
+                <button
+                  type="button"
+                  onclick="openCharDetail('${c.id}')"
+                  class="bg-white rounded-2xl p-2 border border-slate-100 flex items-center gap-2 text-left active:scale-[0.98] transition-transform"
+                >
+                  ${renderRoundCharIcon(c, { sizeClass: 'w-8 h-8', textClass: 'text-xs', borderWidth: 1.5 })}
+                  <span class="text-xs font-bold text-slate-700 truncate">${escapeHtml(c.name)}</span>
+                </button>
+              `).join('')}
+            </div>
+          </div>
+        `
+        : '';
+
+      return `
+        <div class="flex items-center justify-between px-1">
+          <h2 class="text-xs font-bold text-slate-600 flex items-center gap-1.5">
+            <i data-lucide="calendar" class="w-3.5 h-3.5 text-pink-500"></i>
+            年齢順 (${withAge.length}人)
+          </h2>
+          <button type="button" onclick="toggleAgeSortOrder()" class="text-[11px] font-bold px-2.5 py-1 rounded-full bg-white border border-pink-100 text-pink-600 shadow-xs flex items-center gap-1 active:scale-95 transition-transform">
+            <i data-lucide="arrow-up-down" class="w-3 h-3"></i>
+            ${ageSortOrder === 'asc' ? '低い順' : '高い順'}
+          </button>
+        </div>
+        <div class="space-y-3">
+          ${listHtml}
+        </div>
+        ${unsetHtml}
+      `;
+    }
+
+    function parseHeightValue(val) {
+      if (val === null || val === undefined) return null;
+      const s = String(val).replace(/[０-９．]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0));
+      const match = s.match(/(\d+(?:\.\d+)?)/);
+      if (!match) return null;
+      const num = parseFloat(match[1]);
+      return Number.isFinite(num) ? num : null;
+    }
+
+    function renderColorWheelContent(chars) {
       const pinsHtml = chars.map((c, idx) => {
         const main = c.mainColor || '#3B82F6';
         const { h, s } = hexToHsl(main);
@@ -1704,33 +2012,202 @@
       }).join('');
 
       return `
-        <div class="p-4 space-y-5 fade-in pb-8">
-          <div class="bg-white rounded-3xl p-4 border border-pink-100 cute-shadow">
-            <div class="flex items-center justify-between mb-3">
-              <h2 class="text-sm font-bold text-slate-800 flex items-center gap-1.5">
-                <i data-lucide="palette" class="w-4 h-4 text-pink-500"></i>
-                全キャラ カラーサークル
-              </h2>
-              <span class="text-[10px] font-bold text-pink-500 bg-pink-50 px-2.5 py-0.5 rounded-full">${chars.length}人</span>
-            </div>
+        <div class="bg-white rounded-3xl p-4 border border-pink-100 cute-shadow">
+          <div class="flex items-center justify-between mb-3">
+            <h2 class="text-sm font-bold text-slate-800 flex items-center gap-1.5">
+              <i data-lucide="palette" class="w-4 h-4 text-pink-500"></i>
+              全キャラ カラーサークル
+            </h2>
+            <span class="text-[10px] font-bold text-pink-500 bg-pink-50 px-2.5 py-0.5 rounded-full">${chars.length}人</span>
+          </div>
 
-            <div class="relative w-full max-w-[240px] aspect-square mx-auto rounded-full shadow-inner border-4 border-white"
-              style="background: conic-gradient(from 0deg, #ff4d4d, #ffa64d, #ffff4d, #4dff4d, #4dffff, #4d4dff, #ff4dff, #ff4d4d);">
-              <div class="absolute inset-[4.5%] rounded-full bg-white shadow-inner border border-slate-100 pointer-events-none flex flex-col items-center justify-center">
-                <span class="text-[10px] font-bold tracking-widest text-pink-300">COLOR</span>
-                <span class="text-xs font-bold text-slate-400">CIRCLE</span>
+          <div class="relative w-full max-w-[240px] aspect-square mx-auto rounded-full shadow-inner border-4 border-white"
+            style="background: conic-gradient(from 0deg, #ff4d4d, #ffa64d, #ffff4d, #4dff4d, #4dffff, #4d4dff, #ff4dff, #ff4d4d);">
+            <div class="absolute inset-[4.5%] rounded-full bg-white shadow-inner border border-slate-100 pointer-events-none flex flex-col items-center justify-center">
+              <span class="text-[10px] font-bold tracking-widest text-pink-300">COLOR</span>
+              <span class="text-xs font-bold text-slate-400">CIRCLE</span>
+            </div>
+            ${pinsHtml}
+          </div>
+          <p class="text-[10px] text-slate-400 text-center mt-3">丸いアイコンをタップするとキャラのプロフィールが開きます</p>
+        </div>
+
+        <div>
+          <h3 class="text-xs font-bold text-slate-600 mb-2.5 px-1">色相順キャラクター一覧</h3>
+          <div class="grid grid-cols-2 gap-2.5">
+            ${listHtml}
+          </div>
+        </div>
+      `;
+    }
+
+    function renderHeightRankingContent(chars) {
+      const withHeight = [];
+      const unset = [];
+
+      chars.forEach(c => {
+        const num = parseHeightValue(c.height);
+        if (num !== null) {
+          withHeight.push({ char: c, heightNum: num });
+        } else {
+          unset.push(c);
+        }
+      });
+
+      withHeight.sort((a, b) => heightSortOrder === 'desc' ? b.heightNum - a.heightNum : a.heightNum - b.heightNum);
+      const maxH = withHeight.length > 0 ? Math.max(...withHeight.map(item => item.heightNum)) : 200;
+
+      // 同じ身長ごとにグループ化
+      const groups = [];
+      withHeight.forEach(item => {
+        const last = groups[groups.length - 1];
+        if (last && last.heightNum === item.heightNum) {
+          last.chars.push(item.char);
+        } else {
+          groups.push({ heightNum: item.heightNum, label: formatHeight(item.heightNum), chars: [item.char] });
+        }
+      });
+
+      const listHtml = groups.length > 0
+        ? groups.map(g => {
+            const percent = maxH > 0 ? Math.max(12, Math.round((g.heightNum / maxH) * 100)) : 50;
+            return `
+              <div class="bg-white rounded-3xl p-3.5 border border-pink-100 cute-shadow space-y-2.5">
+                <div class="flex items-center justify-between px-0.5">
+                  <span class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-600 border border-indigo-100">
+                    ${escapeHtml(g.label)}
+                  </span>
+                  <span class="text-[10px] font-bold text-slate-400">${g.chars.length}人</span>
+                </div>
+                <div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                  <div class="h-full rounded-full transition-all bg-gradient-to-r from-pink-400 to-purple-400" style="width:${percent}%"></div>
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                  ${g.chars.map(c => `
+                    <button
+                      type="button"
+                      onclick="openCharDetail('${c.id}')"
+                      class="rounded-2xl p-2 border border-slate-100 bg-slate-50/60 hover:bg-slate-50 flex items-center gap-2 text-left active:scale-[0.98] transition-transform"
+                    >
+                      ${renderRoundCharIcon(c, { sizeClass: 'w-9 h-9', textClass: 'text-xs', borderWidth: 2 })}
+                      <div class="min-w-0 flex-1">
+                        <p class="text-xs font-bold text-slate-800 truncate">${escapeHtml(c.name)}</p>
+                        ${c.reading ? `<p class="text-[9px] text-slate-400 truncate">${escapeHtml(c.reading)}</p>` : ''}
+                      </div>
+                    </button>
+                  `).join('')}
+                </div>
               </div>
-              ${pinsHtml}
-            </div>
-            <p class="text-[10px] text-slate-400 text-center mt-3">丸いアイコンをタップするとキャラのプロフィールが開きます</p>
-          </div>
+            `;
+          }).join('')
+        : `<p class="text-xs text-slate-400 text-center py-6 bg-white rounded-2xl border border-pink-100">身長が登録されているキャラクターがいません</p>`;
 
-          <div>
-            <h3 class="text-xs font-bold text-slate-600 mb-2.5 px-1">色相順キャラクター一覧</h3>
-            <div class="grid grid-cols-2 gap-2.5">
-              ${listHtml}
+      const unsetHtml = unset.length > 0
+        ? `
+          <div class="pt-1">
+            <div class="flex items-center gap-2 mb-2 px-1">
+              <span class="text-xs font-bold text-slate-500 bg-slate-100 px-2.5 py-0.5 rounded-full">身長未設定</span>
+              <span class="text-[10px] text-slate-400">${unset.length}人</span>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              ${unset.map(c => `
+                <button
+                  type="button"
+                  onclick="openCharDetail('${c.id}')"
+                  class="bg-white rounded-2xl p-2 border border-slate-100 flex items-center gap-2 text-left active:scale-[0.98] transition-transform"
+                >
+                  ${renderRoundCharIcon(c, { sizeClass: 'w-8 h-8', textClass: 'text-xs', borderWidth: 1.5 })}
+                  <span class="text-xs font-bold text-slate-700 truncate">${escapeHtml(c.name)}</span>
+                </button>
+              `).join('')}
             </div>
           </div>
+        `
+        : '';
+
+      return `
+        <div class="flex items-center justify-between px-1">
+          <h2 class="text-xs font-bold text-slate-600 flex items-center gap-1.5">
+            <i data-lucide="ruler" class="w-3.5 h-3.5 text-pink-500"></i>
+            身長ランキング (${withHeight.length}人)
+          </h2>
+          <button type="button" onclick="toggleHeightSortOrder()" class="text-[11px] font-bold px-2.5 py-1 rounded-full bg-white border border-pink-100 text-pink-600 shadow-xs flex items-center gap-1 active:scale-95 transition-transform">
+            <i data-lucide="arrow-up-down" class="w-3 h-3"></i>
+            ${heightSortOrder === 'desc' ? '高い順' : '低い順'}
+          </button>
+        </div>
+        <div class="space-y-3">
+          ${listHtml}
+        </div>
+        ${unsetHtml}
+      `;
+    }
+
+    function renderBloodTypeContent(chars) {
+      const groups = [
+        { key: 'A型', label: 'A型', color: '#E11D48', bg: '#FFF1F2', list: [] },
+        { key: 'B型', label: 'B型', color: '#2563EB', bg: '#EFF6FF', list: [] },
+        { key: 'O型', label: 'O型', color: '#D97706', bg: '#FFFBEB', list: [] },
+        { key: 'AB型', label: 'AB型', color: '#7C3AED', bg: '#F5F3FF', list: [] },
+        { key: 'other', label: 'その他・不明', color: '#475569', bg: '#F1F5F9', list: [] },
+        { key: 'unset', label: '血液型未設定', color: '#64748B', bg: '#F8FAFC', list: [] }
+      ];
+
+      chars.forEach(c => {
+        const bt = String(c.bloodType || '').trim().toUpperCase();
+        if (!bt || bt === '-' || bt === '—') {
+          groups[5].list.push(c);
+        } else if (bt === 'AB' || bt === 'AB型') {
+          groups[3].list.push(c);
+        } else if (bt === 'A' || bt === 'A型') {
+          groups[0].list.push(c);
+        } else if (bt === 'B' || bt === 'B型') {
+          groups[1].list.push(c);
+        } else if (bt === 'O' || bt === 'O型') {
+          groups[2].list.push(c);
+        } else {
+          groups[4].list.push(c);
+        }
+      });
+
+      const sectionsHtml = groups
+        .filter(g => g.list.length > 0)
+        .map(g => `
+          <div class="bg-white rounded-3xl p-3.5 border border-pink-100 cute-shadow">
+            <div class="flex items-center justify-between mb-2.5 px-0.5">
+              <span class="text-xs font-bold px-2.5 py-0.5 rounded-full" style="color:${g.color}; background-color:${g.bg}">
+                ${escapeHtml(g.label)}
+              </span>
+              <span class="text-[10px] font-bold text-slate-400">${g.list.length}人</span>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              ${g.list.map(c => `
+                <button
+                  type="button"
+                  onclick="openCharDetail('${c.id}')"
+                  class="rounded-2xl p-2 border border-slate-100 bg-slate-50/60 hover:bg-slate-50 flex items-center gap-2 text-left active:scale-[0.98] transition-transform"
+                >
+                  ${renderRoundCharIcon(c, { sizeClass: 'w-9 h-9', textClass: 'text-xs', borderWidth: 2 })}
+                  <div class="min-w-0 flex-1">
+                    <p class="text-xs font-bold text-slate-800 truncate">${escapeHtml(c.name)}</p>
+                    ${c.reading ? `<p class="text-[9px] text-slate-400 truncate">${escapeHtml(c.reading)}</p>` : ''}
+                  </div>
+                </button>
+              `).join('')}
+            </div>
+          </div>
+        `).join('');
+
+      return `
+        <div class="flex items-center justify-between px-1">
+          <h2 class="text-xs font-bold text-slate-600 flex items-center gap-1.5">
+            <i data-lucide="droplets" class="w-3.5 h-3.5 text-pink-500"></i>
+            血液型別キャラクター一覧
+          </h2>
+          <span class="text-[10px] font-bold text-slate-400">全 ${chars.length}人</span>
+        </div>
+        <div class="space-y-3">
+          ${sectionsHtml}
         </div>
       `;
     }
@@ -1754,6 +2231,9 @@
         const cB = getCharById(r.charB);
         if (!cA || !cB) return '';
         const crossover = isCrossoverRelation(cA, cB);
+        const dir = r.direction || 'both';
+        const arrowIcon = dir === 'a_to_b' ? 'arrow-right' : (dir === 'b_to_a' ? 'arrow-left' : 'arrow-left-right');
+        const arrowTitle = dir === 'a_to_b' ? 'A → B（片方向）' : (dir === 'b_to_a' ? 'A ← B（片方向）' : 'A ↔ B（双方向）');
 
         return `
           <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-xs">
@@ -1773,7 +2253,9 @@
                 <span class="text-xs font-bold text-slate-800 truncate">${escapeHtml(cA.name)}</span>
               </div>
 
-              <i data-lucide="arrow-left-right" class="w-4 h-4 text-slate-300 shrink-0"></i>
+              <span class="shrink-0 flex items-center justify-center w-6 h-6 rounded-full bg-slate-50 border border-slate-200 text-slate-500" title="${arrowTitle}">
+                <i data-lucide="${arrowIcon}" class="w-3.5 h-3.5"></i>
+              </span>
 
               <div onclick="openCharDetail('${cB.id}')" class="flex-1 flex items-center gap-2 p-2 rounded-xl cursor-pointer active:scale-95 transition-transform" style="background-color: ${lightenHexColor(cB.mainColor || '#4F46E5', 90)}">
                 <div class="w-9 h-9 rounded-lg overflow-hidden shrink-0 flex items-center justify-center text-white text-xs font-bold" style="background-color: ${cB.mainColor || '#4F46E5'}">
@@ -1935,10 +2417,6 @@
     }
 
     // キャラクター追加・編集フォーム
-    let tempImageBase64 = '';
-    let tempFaceIcon = { x: 50, y: 20, scale: 1.2 };
-    let faceDragState = null;
-
     function updateFaceIconPreview() {
       const preview = document.getElementById('face-icon-preview');
       const img = document.getElementById('face-icon-preview-img');
@@ -2045,10 +2523,63 @@
       faceDragState = null;
     }
 
+    // --- キャラクターごとの任意追加欄（フォーム操作） ---
+    function renderCustomFieldsEditor() {
+      const wrap = document.getElementById('char-custom-fields-list');
+      if (!wrap) return;
+      if (tempCustomFields.length === 0) {
+        wrap.innerHTML = `<p class="text-[11px] text-slate-400">まだ項目がありません（「＋ 欄を追加」で自由に追加できます）</p>`;
+        return;
+      }
+      wrap.innerHTML = tempCustomFields.map((item, idx) => `
+        <div class="bg-white rounded-xl p-2.5 border border-slate-200 space-y-2">
+          <div class="flex items-center gap-2">
+            <input
+              type="text"
+              value="${escapeHtml(item.label || '')}"
+              oninput="updateTempCustomField(${idx}, 'label', this.value)"
+              placeholder="項目名（例：口癖、能力、弱点 など）"
+              class="flex-1 min-w-0 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs font-bold focus:outline-none focus:border-indigo-500"
+            >
+            <button type="button" onclick="removeTempCustomField(${idx})" class="p-1.5 text-slate-400 hover:text-rose-500 rounded-lg hover:bg-rose-50 shrink-0" title="この欄を削除">
+              <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+            </button>
+          </div>
+          <textarea
+            rows="2"
+            oninput="updateTempCustomField(${idx}, 'value', this.value)"
+            placeholder="内容を入力..."
+            class="w-full bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:border-indigo-500"
+          >${escapeHtml(item.value || '')}</textarea>
+        </div>
+      `).join('');
+      if (window.lucide && typeof lucide.createIcons === 'function') {
+        lucide.createIcons();
+      }
+    }
+
+    function addTempCustomField() {
+      tempCustomFields.push({ label: '', value: '' });
+      renderCustomFieldsEditor();
+    }
+
+    function updateTempCustomField(idx, key, val) {
+      if (!tempCustomFields[idx]) return;
+      tempCustomFields[idx][key] = val;
+    }
+
+    function removeTempCustomField(idx) {
+      tempCustomFields.splice(idx, 1);
+      renderCustomFieldsEditor();
+    }
+
     function openCharForm(charId = null) {
       const char = charId ? getCharById(charId) : null;
       tempImageBase64 = char?.image || '';
       tempFaceIcon = normalizeFaceIcon(char?.faceIcon);
+      tempCustomFields = Array.isArray(char?.customFields)
+        ? char.customFields.map(f => ({ label: String(f.label || ''), value: String(f.value || '') }))
+        : [];
       faceDragState = null;
 
       const workCheckboxes = state.works.map(w => {
@@ -2121,6 +2652,12 @@
               <label class="block text-xs font-bold text-slate-700 mb-1">読み（ふりがな）</label>
               <input type="text" name="reading" value="${escapeHtml(char?.reading || '')}" placeholder="例：あまみや しずく" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-indigo-500">
             </div>
+          </div>
+
+          <!-- タグ（ユニット・属性など／カンマ区切り） -->
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">タグ <span class="text-[10px] font-normal text-slate-400">(ユニット名など、カンマ「,」区切り)</span></label>
+            <input type="text" name="tags" value="${escapeHtml((char?.tags || []).join(', '))}" placeholder="例：生徒会, 音楽ユニット, 幼馴染組" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-indigo-500">
           </div>
 
           <!-- セクション1：基本情報 -->
@@ -2227,6 +2764,20 @@
             </div>
           </div>
 
+          <!-- セクション4.5：任意の追加欄（空欄・未設定時は詳細画面で非表示） -->
+          <div class="p-3.5 bg-slate-50 rounded-2xl border border-slate-200/80 space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <h4 class="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                <i data-lucide="list-plus" class="w-3.5 h-3.5 text-indigo-600"></i>
+                追加項目（任意・空欄は非表示）
+              </h4>
+              <button type="button" onclick="addTempCustomField()" class="text-[11px] font-bold px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-600 hover:bg-indigo-100 transition-colors shrink-0">
+                ＋ 欄を追加
+              </button>
+            </div>
+            <div id="char-custom-fields-list" class="space-y-2"></div>
+          </div>
+
           <!-- テーマカラー（メイン・サブ） -->
           <div class="grid grid-cols-2 gap-3 p-3 bg-slate-50 rounded-2xl border border-slate-200">
             <div>
@@ -2258,6 +2809,7 @@
       `;
 
       openModal(char ? 'キャラクターを編集' : '新規キャラクター登録', html);
+      renderCustomFieldsEditor();
       if (tempImageBase64) updateFaceIconPreview();
     }
 
@@ -2320,10 +2872,14 @@
         specialSkill: (fd.get('specialSkill') || '').trim(),
         likes: (fd.get('likes') || '').trim(),
         dislikes: (fd.get('dislikes') || '').trim(),
+        tags: String(fd.get('tags') || '').split(/[、,]/).map(t => t.trim()).filter(Boolean),
         mainColor: fd.get('mainColor') || '#3B82F6',
         subColor: fd.get('subColor') || '#EFF6FF',
         image: tempImageBase64,
         faceIcon: normalizeFaceIcon(tempFaceIcon),
+        customFields: tempCustomFields
+          .map(f => ({ label: String(f.label || '').trim(), value: String(f.value || '').trim() }))
+          .filter(f => f.label || f.value),
         bio: fd.get('bio').trim()
       };
 
@@ -2418,6 +2974,29 @@
             </select>
           </div>
           <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1.5">矢印の向き</label>
+            <div class="grid grid-cols-3 gap-2">
+              <label class="cursor-pointer">
+                <input type="radio" name="direction" value="both" checked class="peer sr-only">
+                <div class="text-center py-2 px-1 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-600 peer-checked:bg-indigo-50 peer-checked:border-indigo-500 peer-checked:text-indigo-700 transition-colors">
+                  A ↔ B<br><span class="text-[10px] font-normal">双方</span>
+                </div>
+              </label>
+              <label class="cursor-pointer">
+                <input type="radio" name="direction" value="a_to_b" class="peer sr-only">
+                <div class="text-center py-2 px-1 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-600 peer-checked:bg-indigo-50 peer-checked:border-indigo-500 peer-checked:text-indigo-700 transition-colors">
+                  A → B<br><span class="text-[10px] font-normal">AからB</span>
+                </div>
+              </label>
+              <label class="cursor-pointer">
+                <input type="radio" name="direction" value="b_to_a" class="peer sr-only">
+                <div class="text-center py-2 px-1 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-600 peer-checked:bg-indigo-50 peer-checked:border-indigo-500 peer-checked:text-indigo-700 transition-colors">
+                  A ← B<br><span class="text-[10px] font-normal">BからA</span>
+                </div>
+              </label>
+            </div>
+          </div>
+          <div>
             <label class="block text-xs font-bold text-slate-700 mb-1">関係ラベル <span class="text-rose-500">*</span></label>
             <input type="text" name="label" required placeholder="例：幼馴染、師弟、ライバル、双子" class="w-full border border-slate-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-indigo-500">
           </div>
@@ -2446,6 +3025,7 @@
         id: generateId('r'),
         charA,
         charB,
+        direction: fd.get('direction') || 'both',
         label: fd.get('label').trim(),
         memo: fd.get('memo').trim()
       });
