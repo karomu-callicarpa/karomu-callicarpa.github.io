@@ -1661,6 +1661,37 @@
                 ${tempImageBase64 ? `<button type="button" onclick="clearCharImage()" class="text-[11px] text-rose-500 text-left">画像を削除</button>` : `<span class="text-[10px] text-slate-400">未設定時は頭文字で表示</span>`}
               </div>
             </div>
+            <div id="face-icon-editor" class="${tempImageBase64 ? '' : 'hidden'} mt-3 p-3 bg-slate-50 rounded-2xl border border-slate-200 space-y-2.5">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-[11px] font-bold text-slate-700 flex items-center gap-1"><i data-lucide="crop" class="w-3.5 h-3.5 text-pink-500"></i>丸アイコン（顔位置・拡大）調整</span>
+                <button type="button" onclick="resetFaceIconAdjust()" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white border border-slate-200 text-slate-500 hover:bg-slate-100">リセット</button>
+              </div>
+              <div class="flex items-center gap-3">
+                <div
+                  id="face-icon-preview-box"
+                  onpointerdown="startFaceIconDrag(event)"
+                  class="relative w-16 h-16 rounded-full overflow-hidden border-2 border-white shadow-md shrink-0 cursor-grab active:cursor-grabbing select-none touch-none bg-slate-200"
+                  title="ドラッグして位置を調整"
+                >
+                  <img id="face-icon-preview-img" src="${tempImageBase64 || ''}" alt="顔アイコンプレビュー" class="w-full h-full object-cover rounded-full pointer-events-none select-none" style="object-position: ${tempFaceIcon.x}% ${tempFaceIcon.y}%; transform: scale(${tempFaceIcon.scale}); transform-origin: ${tempFaceIcon.x}% ${tempFaceIcon.y}%;">
+                </div>
+                <div class="flex-1 min-w-0 space-y-1.5">
+                  <label class="block">
+                    <div class="flex justify-between text-[10px] font-bold text-slate-500 mb-0.5"><span>左右 (X)</span><span id="face-x-val">${Math.round(tempFaceIcon.x)}%</span></div>
+                    <input id="face-x-slider" type="range" min="0" max="100" value="${Math.round(tempFaceIcon.x)}" oninput="updateFaceIconAdjust('x', this.value)" class="w-full accent-pink-500 h-1.5 bg-slate-200 rounded-lg cursor-pointer">
+                  </label>
+                  <label class="block">
+                    <div class="flex justify-between text-[10px] font-bold text-slate-500 mb-0.5"><span>上下 (Y)</span><span id="face-y-val">${Math.round(tempFaceIcon.y)}%</span></div>
+                    <input id="face-y-slider" type="range" min="0" max="100" value="${Math.round(tempFaceIcon.y)}" oninput="updateFaceIconAdjust('y', this.value)" class="w-full accent-pink-500 h-1.5 bg-slate-200 rounded-lg cursor-pointer">
+                  </label>
+                  <label class="block">
+                    <div class="flex justify-between text-[10px] font-bold text-slate-500 mb-0.5"><span>拡大率</span><span id="face-scale-val">${Number(tempFaceIcon.scale).toFixed(1)}x</span></div>
+                    <input id="face-scale-slider" type="range" min="1" max="3" step="0.1" value="${Number(tempFaceIcon.scale).toFixed(1)}" oninput="updateFaceIconAdjust('scale', this.value)" class="w-full accent-pink-500 h-1.5 bg-slate-200 rounded-lg cursor-pointer">
+                  </label>
+                </div>
+              </div>
+              <p class="text-[10px] text-slate-400">丸いプレビューをドラッグするか、スライダーで顔の位置を調整できます</p>
+            </div>
           </div>
 
           <div>
@@ -1770,6 +1801,11 @@
             tempImageBase64 = dataUrl;
             const preview = document.getElementById('form-img-preview');
             if (preview) preview.innerHTML = `<img src="${tempImageBase64}" class="w-full h-full object-cover">`;
+            const editor = document.getElementById('face-icon-editor');
+            if (editor) editor.classList.remove('hidden');
+            const faceImg = document.getElementById('face-icon-preview-img');
+            if (faceImg) faceImg.src = tempImageBase64;
+            syncFaceIconEditorUI();
           };
           img.src = ev.target.result;
         };
@@ -1783,6 +1819,70 @@
       tempImageBase64 = '';
       const preview = document.getElementById('form-img-preview');
       if (preview) { preview.innerHTML = `<i data-lucide="image" class="w-6 h-6 text-slate-400"></i>`; lucide.createIcons(); }
+      const editor = document.getElementById('face-icon-editor');
+      if (editor) editor.classList.add('hidden');
+      const faceImg = document.getElementById('face-icon-preview-img');
+      if (faceImg) faceImg.src = '';
+    }
+
+    function syncFaceIconEditorUI() {
+      tempFaceIcon = normalizeFaceIcon(tempFaceIcon);
+      const faceImg = document.getElementById('face-icon-preview-img');
+      if (faceImg) {
+        faceImg.style.objectPosition = `${tempFaceIcon.x}% ${tempFaceIcon.y}%`;
+        faceImg.style.transform = `scale(${tempFaceIcon.scale})`;
+        faceImg.style.transformOrigin = `${tempFaceIcon.x}% ${tempFaceIcon.y}%`;
+      }
+      const xVal = document.getElementById('face-x-val');
+      const yVal = document.getElementById('face-y-val');
+      const sVal = document.getElementById('face-scale-val');
+      const xSlider = document.getElementById('face-x-slider');
+      const ySlider = document.getElementById('face-y-slider');
+      const sSlider = document.getElementById('face-scale-slider');
+      if (xVal) xVal.textContent = `${Math.round(tempFaceIcon.x)}%`;
+      if (yVal) yVal.textContent = `${Math.round(tempFaceIcon.y)}%`;
+      if (sVal) sVal.textContent = `${Number(tempFaceIcon.scale).toFixed(1)}x`;
+      if (xSlider) xSlider.value = Math.round(tempFaceIcon.x);
+      if (ySlider) ySlider.value = Math.round(tempFaceIcon.y);
+      if (sSlider) sSlider.value = Number(tempFaceIcon.scale).toFixed(1);
+    }
+
+    function updateFaceIconAdjust(key, val) {
+      tempFaceIcon[key] = Number(val);
+      syncFaceIconEditorUI();
+    }
+
+    function resetFaceIconAdjust() {
+      tempFaceIcon = { x: 50, y: 20, scale: 1.2 };
+      syncFaceIconEditorUI();
+    }
+
+    function startFaceIconDrag(e) {
+      if (!tempImageBase64) return;
+      e.preventDefault();
+      faceDragState = {
+        startX: e.clientX,
+        startY: e.clientY,
+        origX: tempFaceIcon.x,
+        origY: tempFaceIcon.y
+      };
+      window.addEventListener('pointermove', onFaceIconDragMove);
+      window.addEventListener('pointerup', onFaceIconDragEnd);
+    }
+
+    function onFaceIconDragMove(e) {
+      if (!faceDragState) return;
+      const dx = e.clientX - faceDragState.startX;
+      const dy = e.clientY - faceDragState.startY;
+      tempFaceIcon.x = Math.max(0, Math.min(100, faceDragState.origX - dx * 0.8));
+      tempFaceIcon.y = Math.max(0, Math.min(100, faceDragState.origY - dy * 0.8));
+      syncFaceIconEditorUI();
+    }
+
+    function onFaceIconDragEnd() {
+      faceDragState = null;
+      window.removeEventListener('pointermove', onFaceIconDragMove);
+      window.removeEventListener('pointerup', onFaceIconDragEnd);
     }
 
     function saveCharForm(e, charId) {
